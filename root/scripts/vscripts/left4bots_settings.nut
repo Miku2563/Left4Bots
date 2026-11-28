@@ -93,6 +93,9 @@
 	// Delay of the dodge is the result of the distance between the charger and the bot multiplied by this
 	dodge_charger_distdelay_factor = 0.0006
 
+	
+	dodge_rock_distance = 620
+
 	// Maximum distance to travel when dodging chargers
 	dodge_charger_maxdistance = 600
 
