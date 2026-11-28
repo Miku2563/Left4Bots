@@ -2082,14 +2082,47 @@ enum AI_AIM_TYPE {
 	}
 	SM_LastCall = CurTime;
 
-	if ((NetProps.GetPropInt(self, "m_nButtons") & (BUTTON_FORWARD + BUTTON_BACK + BUTTON_MOVELEFT + BUTTON_MOVERIGHT)) != 0)
-	{
-		// Bot is trying to move
-		if (SM_MoveTime == 0)
-			SM_MoveTime = CurTime; // Start of the move
-	}
-	else
-		SM_MoveTime = 0; // No longer trying to move
+	local moveButtons = BUTTON_FORWARD | BUTTON_BACK | BUTTON_MOVELEFT | BUTTON_MOVERIGHT;
+    local pressingMove = (NetProps.GetPropInt(self, "m_nButtons") & moveButtons) != 0;
+
+// Left4Bots 是否有进行中的移动任务
+    local hasMoveIntent = false;
+    if (MovePos != null
+    && MoveType != AI_MOVE_TYPE.None
+    && Paused == 0
+    && !Waiting)
+{
+    // 用水平距离,避免高度差干扰
+    local d = MovePos - Origin;
+    hasMoveIntent = d.Length2D() > L4B.Settings.move_end_radius;
+}
+
+// 地面 / 梯子 / 空中判定
+   local flags = NetProps.GetPropInt(self, "m_fFlags");
+   local onGround = (flags & 1) != 0;                           // FL_ONGROUND = 1 << 0
+   local onLadder = NetProps.GetPropInt(self, "movetype") == 9; // MOVETYPE_LADDER = 9
+
+// 只有"被击飞/高处坠落"才算空中排除,普通小跳不排除
+// (这样卡在障碍前反复跳时,卡住计时不会被清零)
+local vel = self.GetVelocity();
+local fastInAir = fabs(vel.z) > 300 || vel.Length2D() > 400; // 阈值需实测
+local airborne = !onGround && !onLadder && fastInAir;
+
+// 排除不该移动的状态
+local blocked = self.IsIncapacitated()
+    || self.IsHangingFromLedge()
+    || self.IsStaggering()   // 被击退/硬直
+    || airborne;             // 被 Tank 拍飞、高处坠落
+
+if (!blocked && (pressingMove || hasMoveIntent))
+{
+    if (SM_MoveTime == 0)
+        SM_MoveTime = CurTime;
+}
+else
+{
+    SM_MoveTime = 0;
+}
 
 	if (SM_MoveTime == 0 || (CurTime - SM_MoveTime) < 0.25)
 	{
