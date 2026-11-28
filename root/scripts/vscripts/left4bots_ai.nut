@@ -92,9 +92,18 @@ enum AI_AIM_TYPE {
 	scope.DoorAct <- AI_DOOR_ACTION.None; // Used for AI_MOVE_TYPE.Door
 	scope.Waiting <- false;
 	scope.SM_IsStuck <- false;
+	scope.StuckMovePos <- null;
+	scope.StuckMoveTime <- 0;
+	scope.StuckMoveCount <- 0;
+	scope.EscPos <- null;
+	scope.EscTime <- 0;
+	scope.EscCount <- 0;
 	scope.SM_StuckPos <- Vector(0, 0, 0);
 	scope.SM_StuckTime <- 0;
 	scope.SM_MoveTime <- 0;
+	scope.SM_LastCall <- 0;
+	scope.WD_Pos <- null;
+	scope.WD_Time <- 0;
 	scope.CarryItem <- null;
 	scope.CarryItemWeaponId <- 0;
 	scope.HurryUntil <- 0;
@@ -111,6 +120,9 @@ enum AI_AIM_TYPE {
 	scope["BotThink_Misc"] <- AIFuncs.BotThink_Misc;
 	scope["BotManualAttack"] <- AIFuncs.BotManualAttack;
 	scope["BotStuckMonitor"] <- AIFuncs.BotStuckMonitor;
+	scope["BotWatchdog"] <- AIFuncs.BotWatchdog;
+	scope["BotTeleportToTeammate"] <- AIFuncs.BotTeleportToTeammate;
+	scope["BotStuckEscape"] <- AIFuncs.BotStuckEscape;
 	scope["BotMoveTo"] <- AIFuncs.BotMoveTo;
 	scope["BotMoveToNav"] <- AIFuncs.BotMoveToNav;
 	scope["BotMoveReset"] <- AIFuncs.BotMoveReset;
@@ -897,6 +909,7 @@ enum AI_AIM_TYPE {
 
 	Origin = self.GetOrigin();
 	CurTime = Time();
+	BotWatchdog();
 	ActiveWeapon = self.GetActiveWeapon();
 	ActiveWeaponId = 0;
 	ActiveWeaponSlot = -1;
@@ -1107,6 +1120,13 @@ enum AI_AIM_TYPE {
 
 	if (L4B.Settings.stuck_detection)
 		BotStuckMonitor();
+
+	// If the bot remains paused and stuck, the vanilla AI is not recovering it.
+	if (Paused != 0 && SM_IsStuck && (CurTime - Paused) > 3)
+	{
+		BotStuckEscape("pause timeout");
+		return L4B.Settings.bot_think_interval;
+	}
 
 	// HighPriority MOVEs are spit/charger dodging and such
 	if (MovePos && MoveType == AI_MOVE_TYPE.HighPriority)
@@ -1922,10 +1942,146 @@ enum AI_AIM_TYPE {
 	Left4Utils.PlayerEnableButton(self, BUTTON_RELOAD);
 }
 
+// Teleport the bot to the nearest living survivor. Returns true only when a teammate was found.
+::Left4Bots.AIFuncs.BotTeleportToTeammate <- function ()
+{
+	local best = null;
+	local bestDistance = 999999.0;
+	foreach (survivor in L4B.GetOtherAliveSurvivors(UserId))
+	{
+		if (!survivor || !survivor.IsValid())
+			continue;
+
+		local distance = (survivor.GetOrigin() - Origin).Length();
+		if (distance < bestDistance)
+		{
+			bestDistance = distance;
+			best = survivor;
+		}
+	}
+
+	if (!best)
+		return false;
+
+	local destination = best.IsHangingFromLedge()
+		? NetProps.GetPropVector(best, "m_hangStandPos")
+		: best.GetOrigin();
+
+	NetProps.SetPropInt(self, "movetype", 2);
+	NetProps.SetPropInt(self, "m_fFlags", NetProps.GetPropInt(self, "m_fFlags") & ~(1 << 5));
+	self.SetVelocity(Vector(0, 0, 0));
+	self.SetOrigin(destination);
+	Origin = destination;
+
+	L4B.Logger.Info("[AI]" + self.GetPlayerName() + " STUCK ESCAPE: teleported beside " + best.GetPlayerName());
+	return true;
+}
+
+// Unified stuck recovery: count repeated triggers, cancel the current task, then escalate to teleport.
+::Left4Bots.AIFuncs.BotStuckEscape <- function (reason = "")
+{
+	// Repeated triggers in roughly the same area within two minutes escalate the response.
+	if (EscPos && (Origin - EscPos).Length() < 150 && (CurTime - EscTime) < 120)
+		EscCount++;
+	else
+		EscCount = 1;
+	EscPos = Origin;
+	EscTime = CurTime;
+
+	L4B.Logger.Debug("[AI]" + self.GetPlayerName() + " - STUCK ESCAPE (" + reason + ") level " + EscCount);
+	if (L4B.Settings.stuck_debug)
+		Say(self, "[ESCAPE " + EscCount + "] " + reason, false);
+
+	// End the pause directly: BotOnResume would refresh and resend the old MOVE.
+	Paused = 0;
+	BotCancelAll();
+
+	// Clear all stuck-related state.
+	StuckMoveCount = 0;
+	StuckMovePos = null;
+	StuckMoveTime = 0;
+	SM_IsStuck = false;
+	SM_MoveTime = 0;
+	SM_StuckPos = Origin;
+	SM_StuckTime = CurTime;
+	SM_LastCall = CurTime;
+
+	if (EscCount >= 2)
+	{
+		// Second trigger in the same area: teleport to a living teammate.
+		if (BotTeleportToTeammate())
+		{
+			EscCount = 0;
+			EscPos = null;
+			EscTime = 0;
+		}
+	}
+	else
+	{
+		// First trigger: cancel the task and make a small jump attempt.
+		L4B.PlayerPressButton(self, BUTTON_JUMP);
+	}
+}
+
+// Recover bots that remain in states the regular stuck monitor cannot reliably observe.
+::Left4Bots.AIFuncs.BotWatchdog <- function ()
+{
+	local flags = NetProps.GetPropInt(self, "m_fFlags");
+	local onLadder = (NetProps.GetPropInt(self, "movetype") == 9);
+	local frozen = ((flags & (1 << 5)) != 0);
+
+	// Incapacitated/hanging bots are normal; only monitor ladder, airborne, or frozen states.
+	if (self.IsIncapacitated() || self.IsHangingFromLedge()
+		|| !(onLadder || Airborne || frozen)
+		|| WD_Pos == null || (Origin - WD_Pos).Length() > 40)
+	{
+		WD_Pos = Origin;
+		WD_Time = CurTime;
+		return;
+	}
+
+	if ((CurTime - WD_Time) < 10)
+		return;
+
+	L4B.Logger.Info("[AI]" + self.GetPlayerName() + " WATCHDOG: onLadder=" + onLadder + " airborne=" + Airborne + " frozen=" + frozen);
+	if (L4B.Settings.stuck_debug)
+		Say(self, "[WATCHDOG]", false);
+
+	Airborne = false;
+	NetProps.SetPropInt(self, "m_fFlags", flags & ~(1 << 5));
+
+	if (onLadder)
+	{
+		local best = null;
+		local bd = 999999.0;
+		foreach (s in L4B.GetOtherAliveSurvivors(UserId))
+		{
+			local d = (s.GetOrigin() - Origin).Length();
+			if (d < bd) { bd = d; best = s; }
+		}
+		if (best)
+		{
+			NetProps.SetPropInt(self, "movetype", 2);
+			self.SetOrigin(best.GetOrigin());
+		}
+	}
+	WD_Time = CurTime;
+}
+
 // Based on the Valve's C++ ILocomotion::StuckMonitor()
 // It tries to detect the stuck status of the bot before the C++ does. The bot's AI will use this to try to reset the MOVE and start a Pause before the bot gets teleported
 ::Left4Bots.AIFuncs.BotStuckMonitor <- function ()
 {
+	// If the monitor was skipped for too long (for example, by an early return), resync its state.
+	if ((CurTime - SM_LastCall) > 1.0)
+	{
+		SM_MoveTime = 0;
+		SM_IsStuck = false;
+		SM_StuckPos = Origin;
+		SM_StuckTime = CurTime;
+	}
+	SM_LastCall = CurTime;
+
 	if ((NetProps.GetPropInt(self, "m_nButtons") & (BUTTON_FORWARD + BUTTON_BACK + BUTTON_MOVELEFT + BUTTON_MOVERIGHT)) != 0)
 	{
 		// Bot is trying to move
@@ -3478,23 +3634,22 @@ enum AI_AIM_TYPE {
 // Returns true if the bot is in pause, false if not
 ::Left4Bots.AIFuncs.BotIsInPause <- function (canStartPause = true, isHealOrder = false, isLeadOrder = false, maxSeparation = 0, followEnt = null, followRange = 150)
 {
+	if (followEnt && !followEnt.IsValid())
+		followEnt = null;
+
 	if (Paused == 0)
 	{
-		// Should we start the pause?
 		if (canStartPause)
 		{
 			local r = L4B.BotShouldStartPause(self, UserId, Origin, SM_IsStuck, isHealOrder, isLeadOrder, maxSeparation);
 			if (r)
-				BotPause(r); // Yes, let's give control back to the vanilla AI
+				BotPause(r);
 		}
 	}
-	else if (followEnt || (CurTime - Paused) >= L4B.Settings.pause_min_time) // Only stop the pause if at least pause_min_time seconds passed, or we are following someone
+	else if (followEnt || (CurTime - Paused) >= L4B.Settings.pause_min_time)
 	{
-		// Should we stop the pause?
-		
-		//if ((!followEnt || (L4B.FlowDistance(UserId, followEnt.GetPlayerUserId()) > followRange) && L4B.BotShouldStopPause(self, UserId, Origin, SM_IsStuck, isHealOrder, isLeadOrder, maxSeparation))
 		if ((!followEnt || (followEnt.GetOrigin() - Origin).Length() > followRange) && L4B.BotShouldStopPause(self, UserId, Origin, SM_IsStuck, isHealOrder, isLeadOrder, maxSeparation))
-			BotUnPause(); // Yes, unpause and refresh the last MOVE if needed
+			BotUnPause();
 	}
 	return (Paused != 0);
 }
@@ -3522,6 +3677,18 @@ enum AI_AIM_TYPE {
 // Called when the bot starts the pause
 ::Left4Bots.AIFuncs.BotOnPause <- function (reason = true)
 {
+	// Count repeated stuck pauses in the same area; Origin also covers carry tasks with no MovePos.
+	if (SM_IsStuck)
+	{
+		if (StuckMovePos && (Origin - StuckMovePos).Length() < 150
+			&& (CurTime - StuckMoveTime) < 60)
+			StuckMoveCount++;
+		else
+			StuckMoveCount = 1;
+		StuckMovePos = Origin;
+		StuckMoveTime = CurTime;
+	}
+
 	if (MovePos)
 		BotReset();
 
@@ -3649,6 +3816,15 @@ enum AI_AIM_TYPE {
 // Called when the bot stops the pause
 ::Left4Bots.AIFuncs.BotOnResume <- function ()
 {
+	// Three repeated stuck pauses in the same area: use the unified escape path.
+	if (StuckMoveCount >= 3)
+	{
+		BotStuckEscape("repeated stuck");
+		return;
+	}
+
+	// Keep the previous move refresh behavior when the task was not abandoned.
+
 	L4B.Logger.Debug("[AI]" + self.GetPlayerName() + " [->]");
 	if (L4B.Settings.pause_debug)
 		Say(self, "[->]", false);
