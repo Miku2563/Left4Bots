@@ -1755,33 +1755,86 @@ if (activator && isWorthPickingUp)
 // 'goLeft' tells whether the bot should run left (true) or right (false)
 // 'minDistance' and 'maxDistance' are the minimum and maximum distance to travel
 // Returns whether a dodge move location was found or not
-// 沿路径每隔 40 单位向下打射线,中途有悬空(落差 > maxDrop)就返回 false
+// 向下探测一次,返回 trace 表
+::Left4Bots.TraceDown <- function (bot, p, depth)
+{
+	local trace =
+	{
+		start = p,
+		end = p - Vector(0, 0, depth),
+		ignore = bot,
+		mask = Settings.tracemask_others // 向下找地面,最好换成只含世界几何的 mask
+	};
+	TraceLine(trace);
+	return trace;
+}
+
+// 沿路径每隔 40 单位向下打射线,任何一点无法确认有可走地面就返回 false
 ::Left4Bots.IsDodgeGroundSafe <- function (bot, dest, maxDrop)
 {
 	local org = bot.GetOrigin();
 	local delta = Vector(dest.x - org.x, dest.y - org.y, 0);
 	local len = delta.Length();
+
 	if (len < 1.0)
 		return true;
 
 	local dir = delta * (1.0 / len);
-	local up = 30; // 起点抬高,避免陷进台阶或地面
-
+	local up = 30;
+	local retryUp = 64;  // 起点嵌入固体时的二次探测高度,需实测
+	local maxRise = 40;  // 允许的最大上坡高度(台阶),需实测
 	local d = 40.0;
+
 	while (true)
 	{
 		if (d > len)
-			d = len; // 最后一步正好落在终点
+			d = len;
 
-		local p = org + (dir * d) + Vector(0, 0, up);
-		// 在 (up + maxDrop) 范围内打不到地面 = 悬崖
-		if (TraceLine(p, p - Vector(0, 0, up + maxDrop), bot) >= 1.0)
-			return false;
+		local base = org + (dir * d);
+		local trace = TraceDown(bot, base + Vector(0, 0, up), up + maxDrop);
+
+		// 起点在固体内:fraction == 0 也视为嵌入(兼容没有 startsolid 字段的版本)
+		local embedded = (("startsolid" in trace) && trace.startsolid)
+			|| (("fraction" in trace) && trace.fraction <= 0.0);
+
+		if (embedded)
+		{
+			// 抬高起点再试一次
+			trace = TraceDown(bot, base + Vector(0, 0, retryUp), retryUp + maxDrop);
+			embedded = (("startsolid" in trace) && trace.startsolid)
+				|| (("fraction" in trace) && trace.fraction <= 0.0);
+
+			// 仍然在固体里:无法确认地面,保守处理
+			if (embedded)
+				return false;
+		}
+
+		// 命中判断
+		local hit;
+		if ("fraction" in trace)
+			hit = (trace.fraction < 1.0);
+		else if ("hit" in trace)
+			hit = trace.hit;
+		else
+			hit = false; // 字段缺失:不能确认,保守处理
+
+		if (!hit)
+			return false; // 脚下没有地面,是悬崖
+
+		// 命中点高度必须在可走范围内
+		if ("pos" in trace)
+		{
+			local dz = trace.pos.z - org.z;
+			if (dz < -maxDrop || dz > maxRise)
+				return false;
+		}
 
 		if (d >= len)
 			break;
+
 		d += 40.0;
 	}
+
 	return true;
 }
 
