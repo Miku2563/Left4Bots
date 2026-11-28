@@ -2165,77 +2165,76 @@ if (activator && isWorthPickingUp)
 // It triggers the dodging for the bots who are in its trajectory
 ::Left4Bots.L4B_RockThink <- function ()
 {
-	/*
-	- m_hThrower
-	- m_DmgRadius
-	- m_flDamage
-	*/
-
 	// Wait until the rock left the tank's hands
 	if (NetProps.GetPropInt(self, "m_hMoveParent") >= 0)
 		return 0.01;
 
-	//Logger.Debug("L4B_RockThink");
-
 	local MyPos = self.GetCenter();
-
-	//local fwd = self.GetForwardVector();
 	local fwd = self.GetAngles().Forward();
 	fwd.Norm();
 	local fwdY = Left4Utils.VectorAngles(fwd).y;
 	local lft = self.GetAngles().Left();
-
-	//fwd = Vector(fwd.x, fwd.y, 0);
-
-	//DebugDrawLine_vCol(MyPos, MyPos + (fwd * 30), Vector(0, 255, 0), true, 5.0);
-
 	local l4b = ::Left4Bots;
+	local dodgeDist = l4b.Settings.dodge_rock_distance;
+	local idx = 0; // 用于分散躲避方向
 
 	foreach (id, bot in l4b.Bots)
 	{
-		if (bot.IsValid())
+		if (!bot.IsValid())
+			continue;
+
+		local distance = (bot.GetCenter() - MyPos).Length();
+		if (distance > 1500
+			|| l4b.SurvivorCantMove(bot, bot.GetScriptScope().Waiting)
+			|| !Left4Utils.CanTraceTo(bot, self, l4b.Settings.tracemask_others))
+			continue;
+
+		idx++;
+
+		local toBot = bot.GetCenter() - MyPos;
+		toBot.Norm();
+		local a = Left4Utils.GetDiffAngle(Left4Utils.VectorAngles(toBot).y, fwdY);
+
+		// ---------- 近距离:躲避 ----------
+		if (distance <= dodgeDist
+			&& !(id in DodgingBots)
+			&& l4b.Settings.dodge_rock
+			&& a >= -l4b.Settings.dodge_rock_diffangle
+			&& a <= l4b.Settings.dodge_rock_diffangle)
 		{
-			local distance = (bot.GetCenter() - MyPos).Length();
-			if (distance <= 1500 && !l4b.SurvivorCantMove(bot, bot.GetScriptScope().Waiting) && Left4Utils.CanTraceTo(bot, self, l4b.Settings.tracemask_others))
+			local goLeft = (a > 0);
+			// 正对石头时,按序号奇偶分开,避免扎堆
+			if (fabs(a) < 5)
+				goLeft = (idx % 2 == 0);
+
+			if (l4b.TryDodge(bot, lft, goLeft, l4b.Settings.dodge_rock_mindistance, l4b.Settings.dodge_rock_maxdistance))
+				DodgingBots[id] <- 1;
+		}
+
+		// ---------- 远距离射击;近距离只有没躲成时才射击 ----------
+		local isDodging = (id in DodgingBots);
+		local wantShoot = l4b.Settings.shoot_rock
+			&& (distance > dodgeDist || !isDodging)
+			&& a >= -l4b.Settings.shoot_rock_diffangle
+			&& a <= l4b.Settings.shoot_rock_diffangle;
+
+		if (wantShoot)
+		{
+			local aw = bot.GetActiveWeapon();
+			if (aw && aw.IsValid()
+				&& (bot.IsFiringWeapon() || Time() >= NetProps.GetPropFloat(aw, "m_flNextPrimaryAttack"))
+				&& distance <= l4b.GetWeaponRangeById(Left4Utils.GetWeaponId(aw)))
 			{
-				local toBot = bot.GetCenter() - MyPos;
-				toBot.Norm();
-
-				local a = Left4Utils.GetDiffAngle(Left4Utils.VectorAngles(toBot).y, fwdY);
-
-				/*
-					- if dodge_rock is true and the bot has a dodge move location, then dodge
-					- if shoot_rock is true and the bot did not (or did not yet) dodge for any reason, then shoot
-				*/
-
-				// a must be between -dodge_rock_diffangle and dodge_rock_diffangle. a > 0 -> the bot should run to the rock's left. a < 0 -> the bot should run to the rock's right
-				if (!(id in DodgingBots) && l4b.Settings.dodge_rock && a >= -l4b.Settings.dodge_rock_diffangle && a <= l4b.Settings.dodge_rock_diffangle && l4b.TryDodge(bot, lft, a > 0, l4b.Settings.dodge_rock_mindistance, l4b.Settings.dodge_rock_maxdistance))
-					DodgingBots[id] <- 1;
-				// now we can move and shoot in same time
-				if (l4b.Settings.shoot_rock && a >= -l4b.Settings.shoot_rock_diffangle && a <= l4b.Settings.shoot_rock_diffangle)
+				local scope = bot.GetScriptScope();
+				if (scope.AimType <= AI_AIM_TYPE.Rock)
 				{
-					local aw = bot.GetActiveWeapon();
-					if (aw && aw.IsValid() && (bot.IsFiringWeapon() || Time() >= NetProps.GetPropFloat(aw, "m_flNextPrimaryAttack")) && distance <= l4b.GetWeaponRangeById(Left4Utils.GetWeaponId(aw)))
-					{
-						//l4b.PlayerPressButton(bot, BUTTON_ATTACK, 0.0, self.GetCenter() + (fwd * l4b.Settings.shoot_rock_ahead), 0, 0, true); // Try to shoot slightly in front of the rock
-						
-						//lxc no need freeze bot anymore
-						local scope = bot.GetScriptScope();
-						if (scope.AimType <= AI_AIM_TYPE.Rock)
-						{
-							scope.BotSetAim(AI_AIM_TYPE.Rock, self, 0.3); //need refresh target, if can't see the rock, will pasue aim and shoot after this delay
-							// don't waste bullets if the rock is unbreakable
-							if (self.GetHealth() > 0)
-								Left4Utils.PlayerForceButton(bot, BUTTON_ATTACK);
-							
-							l4b.Logger.Debug(bot.GetPlayerName() + " shooting at rock " + self.GetEntityIndex());
-						}
-					}
+					scope.BotSetAim(AI_AIM_TYPE.Rock, self, 0.3);
+					if (self.GetHealth() > 0) // 石头打不碎就别浪费子弹
+						Left4Utils.PlayerForceButton(bot, BUTTON_ATTACK);
 				}
 			}
 		}
 	}
-
 	return -1;
 }
 
