@@ -1728,61 +1728,106 @@ if (activator && isWorthPickingUp)
 // 'goLeft' tells whether the bot should run left (true) or right (false)
 // 'minDistance' and 'maxDistance' are the minimum and maximum distance to travel
 // Returns whether a dodge move location was found or not
+// 沿路径每隔 40 单位向下打射线,中途有悬空(落差 > maxDrop)就返回 false
+::Left4Bots.IsDodgeGroundSafe <- function (bot, dest, maxDrop)
+{
+	local org = bot.GetOrigin();
+	local delta = Vector(dest.x - org.x, dest.y - org.y, 0);
+	local len = delta.Length();
+	if (len < 1.0)
+		return true;
+
+	local dir = delta * (1.0 / len);
+	local up = 30; // 起点抬高,避免陷进台阶或地面
+
+	local d = 40.0;
+	while (true)
+	{
+		if (d > len)
+			d = len; // 最后一步正好落在终点
+
+		local p = org + (dir * d) + Vector(0, 0, up);
+		// 在 (up + maxDrop) 范围内打不到地面 = 悬崖
+		if (TraceLine(p, p - Vector(0, 0, up + maxDrop), bot) >= 1.0)
+			return false;
+
+		if (d >= len)
+			break;
+		d += 40.0;
+	}
+	return true;
+}
+
+// 尝试往 dir 方向(水平单位向量)躲 dist 距离
+::Left4Bots.TryDodgeDir <- function (bot, startArea, dir, dist, maxDistance)
+{
+	local maxDrop = 330; // 允许的最大下坡落差,建议以后移到 Settings
+
+	local dest = bot.GetCenter() + (dir * dist);
+	local destArea = NavMesh.GetNavArea(dest, 300);
+	if (!destArea || !destArea.IsValid())
+	{
+		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - nav area not found");
+		return false;
+	}
+
+	local groundZ = destArea.GetZ(dest);
+	local ground = Vector(dest.x, dest.y, groundZ);
+
+	// 1) 目标点地面比 bot 脚下低太多:是悬崖或下一层
+	if (groundZ < bot.GetOrigin().z - maxDrop)
+	{
+		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - dest too low (edge): " + (bot.GetOrigin().z - groundZ));
+		return false;
+	}
+
+	// 2) 路径中途有悬空
+	if (!IsDodgeGroundSafe(bot, ground, maxDrop))
+	{
+		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - drop on path");
+		return false;
+	}
+
+	// 3) nav 可达(原有逻辑)
+	local d = NavMesh.NavAreaTravelDistance(startArea, destArea, maxDistance);
+	Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - d: " + d);
+	if (d < 0)
+		return false;
+
+	Logger.Info(bot.GetPlayerName() + " trying to dodge");
+	BotHighPriorityMove(bot, ground); // Z 已是地面高度
+	return true;
+}
+
 ::Left4Bots.TryDodge <- function (bot, leftVector, goLeft, minDistance, maxDistance)
 {
 	Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - goLeft: " + goLeft);
 
-	//local startArea = NavMesh.GetNavArea(bot.GetCenter(), 300);
 	local startArea = bot.GetLastKnownArea();
-
-	local dest;
-	if (goLeft)
-		dest = bot.GetCenter() - (leftVector * minDistance);
-	else
-		dest = bot.GetCenter() + (leftVector * minDistance);
-
-	local destArea =  NavMesh.GetNavArea(dest, 300);
-	if (destArea && destArea.IsValid())
+	if (!startArea || !startArea.IsValid())
+		startArea = NavMesh.GetNavArea(bot.GetCenter(), 300);
+	if (!startArea)
 	{
-		local d = NavMesh.NavAreaTravelDistance(startArea, destArea, maxDistance);
-		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - d: " + d);
-
-		if (d >= 0)
-		{
-			Logger.Info(bot.GetPlayerName() + " trying to dodge");
-
-			BotHighPriorityMove(bot, Vector(dest.x, dest.y, destArea.GetZ(dest))); // Set the Z axis to ground level
-			return true;
-		}
+		Logger.Debug("TryDodge - failed! no start area");
+		return false;
 	}
-	else
-		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - nav area not found");
 
-	// Preferred direction failed, let's try the other one (add some distance because we probably need to traver farther in this direction)
-	if (goLeft)
-		dest = bot.GetCenter() + (leftVector * (minDistance + 40)); // TODO: better calc that +40
-	else
-		dest = bot.GetCenter() - (leftVector * (minDistance + 40));
+	// 压平 Z:石头在翻滚,Left() 可能带垂直分量
+	local left = Vector(leftVector.x, leftVector.y, 0);
+	left.Norm();
 
-	local destArea =  NavMesh.GetNavArea(dest, 300);
-	if (destArea && destArea.IsValid())
-	{
-		local d = NavMesh.NavAreaTravelDistance(startArea, destArea, maxDistance);
-		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - d: " + d);
+	// 保持原来的符号约定:goLeft 时是 -leftVector
+	local pref = goLeft ? (left * -1) : left;
 
-		if (d >= 0)
-		{
-			Logger.Info(bot.GetPlayerName() + " trying to dodge");
+	// 首选方向
+	if (TryDodgeDir(bot, startArea, pref, minDistance, maxDistance))
+		return true;
 
-			BotHighPriorityMove(bot, Vector(dest.x, dest.y, destArea.GetZ(dest))); // Set the Z axis to ground level
-			return true;
-		}
-	}
-	else
-		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - nav area not found");
+	// 首选方向失败,试反方向(多加一点距离,原代码的 +40)
+	if (TryDodgeDir(bot, startArea, pref * -1, minDistance + 40, maxDistance))
+		return true;
 
 	Logger.Debug("TryDodge - failed!");
-
 	return false;
 }
 
