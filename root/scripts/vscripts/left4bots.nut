@@ -1711,16 +1711,43 @@ if (activator && isWorthPickingUp)
 ::Left4Bots.CheckShouldDodgeCharger <- function (bot, charger, chargerOrig, chargerLeft, chargerForwardY)
 {
 	if (!bot || !charger || !bot.IsValid() || !charger.IsValid())
-		return;
+		return false;
 
-	local toBot = bot.GetOrigin() - chargerOrig;
+	// 冲锋已经结束(死亡或被打断)就不用躲了
+	if (charger.IsDead() || charger.IsDying())
+		return false;
+	// 延迟期间 bot 可能已被控或倒地
+	if (SurvivorCantMove(bot, bot.GetScriptScope().Waiting))
+		return false;
+
+	local rel = bot.GetOrigin() - chargerOrig;
+
+	// 不在同一层(阈值需实测)
+	if (fabs(rel.z) > 120)
+		return false;
+
+	local toBot = Vector(rel.x, rel.y, 0);
 	toBot.Norm();
-
 	local a = Left4Utils.GetDiffAngle(Left4Utils.VectorAngles(toBot).y, chargerForwardY);
+	if (a < -Settings.dodge_charger_diffangle || a > Settings.dodge_charger_diffangle)
+		return false;
 
-	// a must be between -dodge_charger_diffangle and dodge_charger_diffangle. a > 0 -> the bot should run to the charger's left. a < 0 -> the bot should run to the charger's right
-	if (a >= -Settings.dodge_charger_diffangle && a <= Settings.dodge_charger_diffangle)
-		TryDodge(bot, chargerLeft, a > 0, Settings.dodge_charger_mindistance, Settings.dodge_charger_maxdistance);
+	// 横向距离:bot 离冲锋线有多远
+	local lft = Vector(chargerLeft.x, chargerLeft.y, 0);
+	lft.Norm();
+	local lateral = fabs(rel.Dot(lft));
+
+	local halfWidth = 80; // Charger 撞击半宽 + 余量,估计值,需实测
+	if (lateral > halfWidth)
+		return false; // 本来就不在冲锋线上,不用动
+
+	// 至少要躲出冲锋线:距离按需要增大,但不低于原设置
+	local need = halfWidth - lateral + 40;
+	local minD = (need > Settings.dodge_charger_mindistance) ? need : Settings.dodge_charger_mindistance;
+	local maxD = (Settings.dodge_charger_maxdistance > minD) ? Settings.dodge_charger_maxdistance : minD + 40;
+
+	// 方向仍用 a 的符号,保持原来的约定
+	return TryDodge(bot, chargerLeft, a > 0, minD, maxD);
 }
 
 // 'bot' will try to dodge left o right
