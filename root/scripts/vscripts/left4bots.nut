@@ -1790,8 +1790,8 @@ if (activator && isWorthPickingUp)
 		if (d > len)
 			d = len;
 
-		local base = org + (dir * d);
-		local trace = TraceDown(bot, base + Vector(0, 0, up), up + maxDrop);
+		local probe = org + (dir * d);
+		local trace = TraceDown(bot, probe + Vector(0, 0, up), up + maxDrop);
 
 		// 起点在固体内:fraction == 0 也视为嵌入(兼容没有 startsolid 字段的版本)
 		local embedded = (("startsolid" in trace) && trace.startsolid)
@@ -1800,7 +1800,7 @@ if (activator && isWorthPickingUp)
 		if (embedded)
 		{
 			// 抬高起点再试一次
-			trace = TraceDown(bot, base + Vector(0, 0, retryUp), retryUp + maxDrop);
+			trace = TraceDown(bot, probe + Vector(0, 0, retryUp), retryUp + maxDrop);
 			embedded = (("startsolid" in trace) && trace.startsolid)
 				|| (("fraction" in trace) && trace.fraction <= 0.0);
 
