@@ -617,6 +617,8 @@
 	// TraceLine mask used to look for pick-up items
 	tracemask_pickups = 134242379 // 0x1 | 0x2 | 0x8 | 0x40 | 0x2000 | 0x4000 | 0x8000000 (CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_BLOCKLOS | CONTENTS_IGNORE_NODRAW_OPAQUE | CONTENTS_MOVEABLE | CONTENTS_DETAIL)
 	
+	tracemask_ground = 81931 // TRACE_MASK_SOLID_BRUSHONLY (16395) | CONTENTS_PLAYERCLIP (0x10000)
+	
 	// TraceLine mask used for other traces
 	tracemask_others = 1174421507 // TRACE_MASK_DEFAULT from left4lib_consts.nut
 
