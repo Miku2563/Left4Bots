@@ -1780,9 +1780,9 @@ if (activator && isWorthPickingUp)
 		return true;
 
 	local dir = delta * (1.0 / len);
-	local up = 30;
+	local maxRise = 20;  // 允许的最大上坡高度(台阶),需实测
+	local up = maxRise + 6;
 	local retryUp = 64;  // 起点嵌入固体时的二次探测高度,需实测
-	local maxRise = 40;  // 允许的最大上坡高度(台阶),需实测
 	local d = 40.0;
 
 	while (true)
