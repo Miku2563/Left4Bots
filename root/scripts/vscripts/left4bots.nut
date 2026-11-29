@@ -1763,7 +1763,7 @@ if (activator && isWorthPickingUp)
 		start = p,
 		end = p - Vector(0, 0, depth),
 		ignore = bot,
-		mask = Settings.tracemask_others // 向下找地面,最好换成只含世界几何的 mask
+		mask = Settings.tracemask_ground // 向下找地面,最好换成只含世界几何的 mask
 	};
 	TraceLine(trace);
 	return trace;
