@@ -93,9 +93,6 @@
 	// Delay of the dodge is the result of the distance between the charger and the bot multiplied by this
 	dodge_charger_distdelay_factor = 0.0006
 
-	
-	dodge_rock_distance = 620
-
 	// Maximum distance to travel when dodging chargers
 	dodge_charger_maxdistance = 600
 
@@ -108,6 +105,8 @@
 	// Max angle difference between the tank's rock current direction and the direction to the bot when deciding whether the bot should dodge the rock or not
 	dodge_rock_diffangle = 8
 
+	dodge_rock_distance = 620
+		
 	// Maximum distance to travel when dodging tank rocks
 	dodge_rock_maxdistance = 600
 
