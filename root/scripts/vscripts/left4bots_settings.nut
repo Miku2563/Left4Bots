@@ -88,7 +88,7 @@
 	dodge_charger = 1
 
 	// Max angle difference between the charger's current facing direction and the direction to the bot when deciding whether the bot should dodge the charge or not
-	dodge_charger_diffangle = 10
+	dodge_charger_diffangle = 30
 
 	// Delay of the dodge is the result of the distance between the charger and the bot multiplied by this
 	dodge_charger_distdelay_factor = 0.0006
@@ -97,13 +97,13 @@
 	dodge_charger_maxdistance = 600
 
 	// Minimum distance to travel when dodging chargers
-	dodge_charger_mindistance = 80
+	dodge_charger_mindistance = 190
 
 	// [1/0] Enable/Disable tank rocks dodging. If shoot_rock is also 1, the bot might do both but will prioritize the dodge
 	dodge_rock = 1
 
 	// Max angle difference between the tank's rock current direction and the direction to the bot when deciding whether the bot should dodge the rock or not
-	dodge_rock_diffangle = 8
+	dodge_rock_diffangle = 30
 
 	dodge_rock_distance = 620
 		
@@ -111,13 +111,13 @@
 	dodge_rock_maxdistance = 600
 
 	// Minimum distance to travel when dodging tank rocks
-	dodge_rock_mindistance = 140
+	dodge_rock_mindistance = 190
 
 	// [1/0] Enable/Disable spit dodging
 	dodge_spit = 1
 
 	// Approximate radius of the spitter's spit on the ground
-	dodge_spit_radius = 150
+	dodge_spit_radius = 188
 
 	// When the addon tells a bot to open/close a door, the bot does it via USE button (in order to do the hand animation)
 	// But if, for some reason, the open/close door fails (too far or something) the door will be forced to open/close by the addon after this delay
@@ -137,7 +137,7 @@
 
 	// If the bot's falling (vertical) velocity is > than this, he will be safely teleported to a random teammate. 0 = disabled
 	// Can be set to the value of one of the game's cvars "fall_speed_fatal" (default val. 720), "fall_speed_safe" (560) to avoid insta-death or any damage at all respectively
-	fall_velocity_warp = 0
+	fall_velocity_warp = 560
 
 	// Name of the file with the convar changes to load (empty = don't load the convar changes)
 	file_convars = "left4bots2/cfg/convars.txt"
@@ -288,7 +288,7 @@
 	// 0.6 Kill everything in sight
 	// 0.99 Almost never actively looking for new targets
 	// 1.0 = The bot will probably never shoot
-	manual_attack_mindot = 0.7
+	manual_attack_mindot = 0.6
 
 	// While executing MOVE commands (or always if manual_attack_always = 1), this is the max distance of the enemies that the bot will shoot
 	manual_attack_radius = 950
@@ -299,7 +299,7 @@
 	// 500 means bots needs at least 0.36(180/500) seconds to turn 180 degrees.
 	// Advanced 1000, Expert 2000.
 	// set 0 to disable.
-	manual_attack_saccade_speed = 500
+	manual_attack_saccade_speed = 777
 
 	// max distance of the bot will shoot enemies head, recommended short than "manual_attack_radius", so bots won't waste much ammo when shooting at far target.
 	// 0 = always shoot body
@@ -406,7 +406,7 @@
 	play_sounds = 1
 
 	// [1/0] Enable/Disable auto starting the gascans scavenge in campaign based game modes (coop, versus, realism)
-	scavenge_campaign_autostart = 1
+	scavenge_campaign_autostart = 0
 
 	// Max number of "idle" bots that will automatically follow the scavenge bots
 	scavenge_max_autofollow = 2
@@ -537,10 +537,10 @@
 	t3_ammo_human = 0
 
 	// Chance that the bot will throw the molotov at the tank (this check runs multiple times in a second while the tank is in range, so this chance must be pretty low to have an actual chance of no throw)
-	tank_molotov_chance = 25
+	tank_molotov_chance = 0
 
 	// Force a RETREAT command when aggroed tanks are whithin this radius. 0 = disable
-	tank_retreat_radius = 650
+	tank_retreat_radius = 289
 
 	// Tanks with health lower than this will not become molotov/bile jar targets
 	tank_throw_min_health = 1500
@@ -558,16 +558,16 @@
 	tank_throw_deltapitch = 3
 
 	// Chance that the bot will throw the bile jar at the tank (this check runs multiple times in a second while the tank is in range, so this chance must be pretty low to have an actual chance of no throw)
-	tank_vomitjar_chance = 1
+	tank_vomitjar_chance = 0
 
 	// Bots will try to keep this maximum number of chainsaws in the entire survivor team, regardless their weapon preference
 	team_max_chainsaws = 0
 
 	// Bots will try to keep this maximum number of melee weapons in the entire survivor team, regardless their weapon preference
-	team_max_melee = 2
+	team_max_melee = 0
 
 	// Bots will try to keep this minimum number of defibrillators in the entire survivor team, regardless their weapon preference
-	team_min_defibs = 0
+	team_min_defibs = 1
 
 	// Bots will try to keep this minimum number of medkits in the entire survivor team, regardless their weapon preference
 	team_min_medkits = 2
@@ -580,17 +580,17 @@
 
 	// Bots will try to keep this minimum number of shotguns in the entire survivor team, regardless their weapon preference
 	// NOTE: This also means that this amount of bots will prefer keeping their tier1 shotguns instead of taking tier2 guns if no tier2 shotgun is found
-	team_min_shotguns = 1
+	team_min_shotguns = 0
 
 	// Bots will try to keep this minimum number of bile jars in the entire survivor team, regardless their weapon preference
-	team_min_vomitjars = 0
+	team_min_vomitjars = 1
 
 	// Interval of the think functions of the various thinkers
 	// -1 automatically sets the fastest interval possible
 	thinkers_think_interval = -1
 
 	// [1/0] Enable/Disable throwing molotovs
-	throw_molotov = 1
+	throw_molotov = 0
 
 	// If a survivor already threw a molotov, don't throw another one before this delay
 	throw_molotov_interval = 4.0
@@ -608,10 +608,10 @@
 	throw_nade_radius = 500
 
 	// [1/0] Enable/Disable throwing pipe bombs
-	throw_pipebomb = 1
+	throw_pipebomb = 0
 
 	// [1/0] Enable/Disable throwing bile jars
-	throw_vomitjar = 1
+	throw_vomitjar = 0
 
 	// TraceLine mask used to look for pick-up items
 	tracemask_pickups = 134242379 // 0x1 | 0x2 | 0x8 | 0x40 | 0x2000 | 0x4000 | 0x8000000 (CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_BLOCKLOS | CONTENTS_IGNORE_NODRAW_OPAQUE | CONTENTS_MOVEABLE | CONTENTS_DETAIL)
