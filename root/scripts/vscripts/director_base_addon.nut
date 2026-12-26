@@ -1,5 +1,7 @@
 IncludeScript("left4bots");
 
+IncludeScript("l4b2_attack_priority", getroottable());
+
 //if (!("ShouldAvoidItem" in DirectorScript.GetDirectorOptions()))
 {
 	DirectorScript.GetDirectorOptions().ShouldAvoidItem <- function (classname)
