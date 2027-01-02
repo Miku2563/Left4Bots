@@ -2260,13 +2260,21 @@ if (activator && isWorthPickingUp)
 	if (NetProps.GetPropInt(self, "m_hMoveParent") >= 0)
 		return 0.01;
 
+	if (!("DodgeRetry" in this))
+		DodgeRetry <- {};
+
 	local MyPos = self.GetCenter();
+
+	// 用水平速度作为飞行方向,速度异常时退回姿态角
 	local fwd = self.GetAngles().Forward();
-	fwd.Norm();
+    fwd.z = 0; // 弧线飞行时有俯仰,只取水平方向
+    fwd.Norm();
+	local side = Vector(-fwd.y, fwd.x, 0); // 弹道左侧
 	local fwdY = Left4Utils.VectorAngles(fwd).y;
-	local lft = self.GetAngles().Left();
+
 	local l4b = ::Left4Bots;
 	local dodgeDist = l4b.Settings.dodge_rock_distance;
+	local halfWidth = 90; // 石头半径 + bot 半宽 + 余量,估计值,需实测
 	local idx = 0; // 用于分散躲避方向
 
 	foreach (id, bot in l4b.Bots)
@@ -2274,7 +2282,8 @@ if (activator && isWorthPickingUp)
 		if (!bot.IsValid())
 			continue;
 
-		local distance = (bot.GetCenter() - MyPos).Length();
+		local rel = bot.GetCenter() - MyPos;
+		local distance = rel.Length();
 		if (distance > 1500
 			|| l4b.SurvivorCantMove(bot, bot.GetScriptScope().Waiting)
 			|| !Left4Utils.CanTraceTo(bot, self, l4b.Settings.tracemask_others))
@@ -2282,53 +2291,55 @@ if (activator && isWorthPickingUp)
 
 		idx++;
 
-		local toBot = bot.GetCenter() - MyPos;
-		toBot.Norm();
-		local a = Left4Utils.GetDiffAngle(Left4Utils.VectorAngles(toBot).y, fwdY);
+		local signedLateral = rel.Dot(side);
+		local lateral = fabs(signedLateral);
 
 		// ---------- 近距离:躲避 ----------
 		if (distance <= dodgeDist
-			&& !(id in DodgingBots)
 			&& l4b.Settings.dodge_rock
-			&& a >= -l4b.Settings.dodge_rock_diffangle
-			&& a <= l4b.Settings.dodge_rock_diffangle)
+			&& !(id in DodgingBots)
+			&& rel.Dot(fwd) > 0
+			&& lateral <= halfWidth
+			&& (!(id in DodgeRetry) || Time() >= DodgeRetry[id]))
 		{
-			local goLeft = (a > 0);
-			// 正对石头时,按序号奇偶分开,避免扎堆
-			if (fabs(a) < 5)
+			local goLeft = (signedLateral < 0);
+			// 几乎正对石头时,按序号奇偶分开,避免扎堆
+			if (lateral < 15)
 				goLeft = (idx % 2 == 0);
 
-			if (l4b.TryDodge(bot, lft, goLeft, l4b.Settings.dodge_rock_mindistance, l4b.Settings.dodge_rock_maxdistance))
+			if (l4b.TryDodge(bot, side, goLeft, l4b.Settings.dodge_rock_mindistance, l4b.Settings.dodge_rock_maxdistance))
 				DodgingBots[id] <- 1;
+			else
+				DodgeRetry[id] <- Time() + 0.2; // 失败后稍后再试
 		}
 
 		// ---------- 远距离射击;近距离只有没躲成时才射击 ----------
 		local isDodging = (id in DodgingBots);
-		local wantShoot = l4b.Settings.shoot_rock
-			&& (distance > dodgeDist || !isDodging)
-			&& a >= -l4b.Settings.shoot_rock_diffangle
-			&& a <= l4b.Settings.shoot_rock_diffangle;
+		if (!l4b.Settings.shoot_rock || (distance <= dodgeDist && isDodging))
+			continue;
 
-		if (wantShoot)
+		local toBot = Vector(rel.x, rel.y, 0);
+		toBot.Norm();
+		local a = Left4Utils.GetDiffAngle(Left4Utils.VectorAngles(toBot).y, fwdY);
+		if (a < -l4b.Settings.shoot_rock_diffangle || a > l4b.Settings.shoot_rock_diffangle)
+			continue;
+
+		local aw = bot.GetActiveWeapon();
+		if (aw && aw.IsValid()
+			&& (bot.IsFiringWeapon() || Time() >= NetProps.GetPropFloat(aw, "m_flNextPrimaryAttack"))
+			&& distance <= l4b.GetWeaponRangeById(Left4Utils.GetWeaponId(aw)))
 		{
-			local aw = bot.GetActiveWeapon();
-			if (aw && aw.IsValid()
-				&& (bot.IsFiringWeapon() || Time() >= NetProps.GetPropFloat(aw, "m_flNextPrimaryAttack"))
-				&& distance <= l4b.GetWeaponRangeById(Left4Utils.GetWeaponId(aw)))
+			local scope = bot.GetScriptScope();
+			if (scope.AimType <= AI_AIM_TYPE.Rock)
 			{
-				local scope = bot.GetScriptScope();
-				if (scope.AimType <= AI_AIM_TYPE.Rock)
-				{
-					scope.BotSetAim(AI_AIM_TYPE.Rock, self, 0.3);
-					if (self.GetHealth() > 0) // 石头打不碎就别浪费子弹
-						Left4Utils.PlayerForceButton(bot, BUTTON_ATTACK);
-				}
+				scope.BotSetAim(AI_AIM_TYPE.Rock, self, 0.3);
+				if (self.GetHealth() > 0) // 石头打不碎就别浪费子弹
+					Left4Utils.PlayerForceButton(bot, BUTTON_ATTACK);
 			}
 		}
 	}
 	return -1;
 }
-
 // Loads the given survivor weapon preference file and returns an array with 5 elements (one for each inventory slot)
 // Each element is a sub-array with the weapon list from the highest to the lowest priority one for that inventory slot
 /*
