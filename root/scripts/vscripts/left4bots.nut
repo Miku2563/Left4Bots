@@ -1716,26 +1716,51 @@ if (activator && isWorthPickingUp)
 	// 冲锋已经结束(死亡或被打断)就不用躲了
 	if (charger.IsDead() || charger.IsDying())
 		return false;
+
 	// 延迟期间 bot 可能已被控或倒地
 	if (SurvivorCantMove(bot, bot.GetScriptScope().Waiting))
 		return false;
 
-	local rel = bot.GetOrigin() - chargerOrig;
+	// 默认使用冲锋开始时的快照
+	local orig = chargerOrig;
+	local fwd = QAngle(0, chargerForwardY, 0).Forward();
+
+	// Charger 已经离开起点,说明是延迟回调;
+	// charge_start 当帧的立即判定不检查,此时冲锋属性和速度可能还没更新
+	if ((charger.GetOrigin() - chargerOrig).Length() > 1.0)
+	{
+		// 撞墙、被击退等情况:冲锋已停止
+		local ability = NetProps.GetPropEntity(charger, "m_customAbility");
+		if (!ability || !ability.IsValid() || !NetProps.GetPropInt(ability, "m_isCharging"))
+			return false;
+
+		// 用实时位置和速度方向修正
+		local vel = charger.GetVelocity();
+		local velDir = Vector(vel.x, vel.y, 0);
+		if (velDir.Length() > 250) // 高于步行速度才认为是冲锋速度
+		{
+			orig = charger.GetOrigin();
+			fwd = velDir;
+		}
+	}
+
+	fwd.z = 0;
+	fwd.Norm();
+
+	local rel = bot.GetOrigin() - orig;
 
 	// 不在同一层(阈值需实测)
 	if (fabs(rel.z) > 120)
 		return false;
 
-	local toBot = Vector(rel.x, rel.y, 0);
-	toBot.Norm();
-	local a = Left4Utils.GetDiffAngle(Left4Utils.VectorAngles(toBot).y, chargerForwardY);
-	if (a < -Settings.dodge_charger_diffangle || a > Settings.dodge_charger_diffangle)
+	// 纵向投影:bot 必须在 Charger 前方
+	if (rel.Dot(fwd) <= 0)
 		return false;
 
-	// 横向距离:bot 离冲锋线有多远
-	local lft = Vector(chargerLeft.x, chargerLeft.y, 0);
-	lft.Norm();
-	local lateral = fabs(rel.Dot(lft));
+	// 横向距离:正值表示 bot 在冲锋线左侧,负值表示右侧
+	local side = Vector(-fwd.y, fwd.x, 0);
+	local signedLateral = rel.Dot(side);
+	local lateral = fabs(signedLateral);
 
 	local halfWidth = 80; // Charger 撞击半宽 + 余量,估计值,需实测
 	if (lateral > halfWidth)
@@ -1746,10 +1771,9 @@ if (activator && isWorthPickingUp)
 	local minD = (need > Settings.dodge_charger_mindistance) ? need : Settings.dodge_charger_mindistance;
 	local maxD = (Settings.dodge_charger_maxdistance > minD) ? Settings.dodge_charger_maxdistance : minD + 40;
 
-	// 方向仍用 a 的符号,保持原来的约定
-	return TryDodge(bot, chargerLeft, a > 0, minD, maxD);
+	// TryDodge 中 goLeft=true 走 -side,false 走 +side,这样总是远离冲锋线
+	return TryDodge(bot, side, signedLateral < 0, minD, maxD);
 }
-
 // 'bot' will try to dodge left o right
 // 'leftVector' is a vector facing the current carger's left
 // 'goLeft' tells whether the bot should run left (true) or right (false)
@@ -1770,30 +1794,32 @@ if (activator && isWorthPickingUp)
 }
 
 // 沿路径每隔 40 单位向下打射线,任何一点无法确认有可走地面就返回 false
-::Left4Bots.IsDodgeGroundSafe <- function (bot, dest, maxDrop)
+::Left4Bots.GetDodgeGroundZ <- function (bot, dest, maxDrop)
 {
 	local org = bot.GetOrigin();
 	local delta = Vector(dest.x - org.x, dest.y - org.y, 0);
 	local len = delta.Length();
-
 	if (len < 1.0)
-		return true;
+		return org.z;
 
 	local dir = delta * (1.0 / len);
-	local maxRise = 20;  // 允许的最大上坡高度(台阶),需实测
+	local step = 32.0;   // 采样间距
+	local maxRise = 40.0; // 每段允许的最大升高,需实测
 	local up = maxRise + 6;
 	local retryUp = 64;  // 起点嵌入固体时的二次探测高度,需实测
-	local d = 40.0;
 
-	while (true)
+	local prevZ = org.z;
+	local d = 0.0;
+	while (d < len)
 	{
+		d += step;
 		if (d > len)
 			d = len;
 
 		local probe = org + (dir * d);
-		local trace = TraceDown(bot, probe + Vector(0, 0, up), up + maxDrop);
+		probe.z = prevZ; // 以上一个采样点的地面高度为基准
 
-		// 起点在固体内:fraction == 0 也视为嵌入(兼容没有 startsolid 字段的版本)
+		local trace = TraceDown(bot, probe + Vector(0, 0, up), up + maxDrop);
 		local embedded = (("startsolid" in trace) && trace.startsolid)
 			|| (("fraction" in trace) && trace.fraction <= 0.0);
 
@@ -1804,78 +1830,63 @@ if (activator && isWorthPickingUp)
 			embedded = (("startsolid" in trace) && trace.startsolid)
 				|| (("fraction" in trace) && trace.fraction <= 0.0);
 
-			// 仍然在固体里:无法确认地面,保守处理
 			if (embedded)
-				return false;
+				return null;
 		}
 
-		// 命中判断
 		local hit;
 		if ("fraction" in trace)
 			hit = (trace.fraction < 1.0);
 		else if ("hit" in trace)
 			hit = trace.hit;
 		else
-			hit = false; // 字段缺失:不能确认,保守处理
+			hit = false;
 
-		if (!hit)
-			return false; // 脚下没有地面,是悬崖
+		if (!hit || !("pos" in trace))
+			return null; // 无法确认地面
 
-		// 命中点高度必须在可走范围内
-		if ("pos" in trace)
-		{
-			local dz = trace.pos.z - org.z;
-			if (dz < -maxDrop || dz > maxRise)
-				return false;
-		}
+		local z = trace.pos.z;
+		if (z - prevZ > maxRise)
+			return null; // 单段升高太大:墙或高台
+		if (org.z - z > maxDrop)
+			return null; // 相对起点的总落差太大
 
-		if (d >= len)
-			break;
-
-		d += 40.0;
+		prevZ = z;
 	}
-
-	return true;
+	return prevZ;
 }
 
 // 尝试往 dir 方向(水平单位向量)躲 dist 距离
 ::Left4Bots.TryDodgeDir <- function (bot, startArea, dir, dist, maxDistance)
 {
 	local maxDrop = 330; // 允许的最大下坡落差,建议以后移到 Settings
-
 	local dest = bot.GetCenter() + (dir * dist);
-	local destArea = NavMesh.GetNavArea(dest, 300);
+
+	// 1) 沿途地面检查,同时得到终点地面高度
+	local groundZ = GetDodgeGroundZ(bot, dest, maxDrop);
+	if (groundZ == null) // 不能写 !groundZ,高度可能正好是 0
+	{
+		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - unsafe ground on path");
+		return false;
+	}
+
+	// 2) 用终点地面高度查找 nav area
+	local ground = Vector(dest.x, dest.y, groundZ);
+	local destArea = NavMesh.GetNavArea(ground + Vector(0, 0, 24), 300);
 	if (!destArea || !destArea.IsValid())
 	{
 		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - nav area not found");
 		return false;
 	}
 
-	local groundZ = destArea.GetZ(dest);
-	local ground = Vector(dest.x, dest.y, groundZ);
-
-	// 1) 目标点地面比 bot 脚下低太多:是悬崖或下一层
-	if (groundZ < bot.GetOrigin().z - maxDrop)
-	{
-		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - dest too low (edge): " + (bot.GetOrigin().z - groundZ));
-		return false;
-	}
-
-	// 2) 路径中途有悬空
-	if (!IsDodgeGroundSafe(bot, ground, maxDrop))
-	{
-		Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - drop on path");
-		return false;
-	}
-
-	// 3) nav 可达(原有逻辑)
+	// 3) nav 可达
 	local d = NavMesh.NavAreaTravelDistance(startArea, destArea, maxDistance);
 	Logger.Debug("TryDodge - bot: " + bot.GetPlayerName() + " - d: " + d);
 	if (d < 0)
 		return false;
 
 	Logger.Info(bot.GetPlayerName() + " trying to dodge");
-	BotHighPriorityMove(bot, ground); // Z 已是地面高度
+	BotHighPriorityMove(bot, ground);
 	return true;
 }
 
