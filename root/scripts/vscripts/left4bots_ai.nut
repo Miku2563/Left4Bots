@@ -2124,6 +2124,20 @@ else
     SM_MoveTime = 0;
 }
 
+	if (Paused != 0 && SM_IsStuck)
+	{
+		if ((Origin - SM_StuckPos).Length() > L4B.Settings.stuck_range)
+		{
+			L4B.Logger.Debug("[AI]" + self.GetPlayerName() + " [UN-STUCK]");
+			if (L4B.Settings.stuck_debug)
+				Say(self, "[UN-STUCK]", false);
+			SM_IsStuck = false;
+			SM_StuckPos = Origin;
+			SM_StuckTime = CurTime;
+		}
+		return SM_IsStuck;
+	}
+	
 	if (SM_MoveTime == 0 || (CurTime - SM_MoveTime) < 0.25)
 	{
 		if (L4B.Settings.stuck_nomove_unstuck && SM_IsStuck)
